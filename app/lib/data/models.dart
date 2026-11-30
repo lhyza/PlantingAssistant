@@ -1058,6 +1058,57 @@ class Supply {
   );
 }
 
+/// 复配组合：把同一库里的几种物料存成一组，记一笔时一键带入。
+class SupplyCombo {
+  SupplyCombo({
+    required this.id,
+    this.kind = 'fertilizer',
+    this.name = '',
+    List<String>? items,
+    this.sortOrder = 0,
+    this.rev = 1,
+    this.createdAt = '',
+    this.updatedAt = '',
+    this.deletedAt,
+  }) : items = items ?? [];
+
+  final String id;
+  String kind;
+  String name;
+
+  /// 成员物料 id；只存 id，名称变了也能跟上。
+  List<String> items;
+  int sortOrder;
+  int rev;
+  String createdAt;
+  String updatedAt;
+  String? deletedAt;
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'kind': kind,
+    'name': name,
+    'items': jsonEncode(items),
+    'sortOrder': sortOrder,
+    'rev': rev,
+    'createdAt': createdAt,
+    'updatedAt': updatedAt,
+    'deletedAt': deletedAt,
+  };
+
+  static SupplyCombo fromMap(Map<String, dynamic> m) => SupplyCombo(
+    id: m['id'] as String,
+    kind: m['kind'] as String? ?? 'fertilizer',
+    name: m['name'] as String? ?? '',
+    items: _strList(m['items']),
+    sortOrder: m['sortOrder'] as int? ?? 0,
+    rev: m['rev'] as int? ?? 1,
+    createdAt: m['createdAt'] as String? ?? '',
+    updatedAt: m['updatedAt'] as String? ?? '',
+    deletedAt: m['deletedAt'] as String?,
+  );
+}
+
 /// 一盆：编号、状态（存活 / 僵苗 / 死亡）与备注。
 class Pot {
   Pot({
@@ -1132,6 +1183,21 @@ class PotStats {
   int total;
   int get notAlive => total - alive;
   bool get allGone => total > 0 && alive == 0;
+
+  /// 一盆活的都没有，且全是死亡（真「阵亡」）。
+  bool get allDead => total > 0 && alive == 0 && stunted == 0;
+
+  String get deathText => '阵亡 $dead 盆';
+  String get stuntedText => '僵苗 $stunted 盆';
+
+  /// 作物分节标题右侧的合计：`40盆 僵1 阵亡1`（0 的段省略）。
+  String get summaryText {
+    final parts = <String>[];
+    if (alive > 0) parts.add('${alive}盆');
+    if (stunted > 0) parts.add('僵$stunted');
+    if (dead > 0) parts.add('阵亡$dead');
+    return parts.join(' ');
+  }
 
   String get shortText {
     final parts = <String>[];

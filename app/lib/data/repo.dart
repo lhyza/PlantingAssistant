@@ -227,6 +227,32 @@ class Repo {
     );
   }
 
+  // ---------------- 复配组合 ----------------
+  Future<List<SupplyCombo>> combos(String kind) async {
+    final d = await _d;
+    final rows = await d.query(
+      'supply_combos',
+      where: 'deletedAt IS NULL AND kind = ?',
+      whereArgs: [kind],
+      orderBy: 'sortOrder ASC, name ASC',
+    );
+    return rows.map(SupplyCombo.fromMap).toList();
+  }
+
+  Future<void> saveCombo(SupplyCombo c) async {
+    final d = await _d;
+    c.updatedAt = nowStamp();
+    c.rev += 1;
+    if (c.createdAt.isEmpty) c.createdAt = c.updatedAt;
+    await d.insert(
+      'supply_combos',
+      c.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteCombo(String id) => softDelete('supply_combos', id);
+
   Future<void> softDelete(String table, String id) async {
     final d = await _d;
     await d.update(
@@ -708,6 +734,26 @@ class Repo {
       }
     }
     return st;
+  }
+
+  /// 一批批次的当前存活盆数（只算 state=alive；僵苗不算活）。
+  Future<Map<String, int>> alivePotsByBatch(Iterable<String> batchIds) async {
+    final ids = batchIds.toSet().toList();
+    if (ids.isEmpty) return const {};
+    final d = await _d;
+    final marks = List.filled(ids.length, '?').join(',');
+    final rows = await d.query(
+      'pots',
+      where: 'deletedAt IS NULL AND batchId IN ($marks)',
+      whereArgs: ids,
+    );
+    final out = <String, int>{};
+    for (final r in rows) {
+      if ((r['state'] as String? ?? 'alive') != 'alive') continue;
+      final id = r['batchId'] as String? ?? '';
+      out[id] = (out[id] ?? 0) + 1;
+    }
+    return out;
   }
 
   /// 按 batches.potCount 补齐/停用盆。**不重排**：盆 10 永远是盆 10。
@@ -1293,6 +1339,63 @@ class Repo {
       limit: limit,
     );
     return rows.map(GardenRecord.fromMap).toList();
+  }
+
+  /// 批次 id → 作物 id（一次查回；已删批次不在内）
+  Future<Map<String, String>> batchCrops() async {
+    final d = await _d;
+    final rows = await d.query(
+      'batches',
+      columns: ['id', 'crop'],
+      where: 'deletedAt IS NULL',
+    );
+    return {
+      for (final r in rows) r['id'] as String: (r['crop'] ?? '').toString(),
+    };
+  }
+
+  /// 一次性修历史提醒脏数据：批次已删的行软删、只剩一行的组清 groupId、
+  /// active 却没有到期日的行置为结束。用 setting 标记只跑一次。
+  Future<void> repairReminders() async {
+    if (await setting('maint.reminderFix') == '1') return;
+    final d = await _d;
+    final batches = await batchNames();
+    final stamp = nowStamp();
+    final rows = await d.query('reminders', where: 'deletedAt IS NULL');
+    for (final row in rows) {
+      final id = row['id'] as String;
+      final batchId = (row['batchId'] ?? '').toString();
+      final active = (row['active'] as num?)?.toInt() ?? 0;
+      final due = (row['nextDueAt'] ?? '').toString();
+      if (!batches.containsKey(batchId)) {
+        await d.update(
+          'reminders',
+          {'active': 0, 'deletedAt': stamp, 'updatedAt': stamp},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      } else if (active == 1 && due.isEmpty) {
+        await d.update(
+          'reminders',
+          {'active': 0, 'updatedAt': stamp},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+    }
+    final singles = await d.rawQuery(
+      "SELECT groupId FROM reminders WHERE deletedAt IS NULL AND groupId <> '' "
+      'GROUP BY groupId HAVING COUNT(*) = 1',
+    );
+    for (final r in singles) {
+      await d.update(
+        'reminders',
+        {'groupId': '', 'updatedAt': stamp},
+        where: 'groupId = ?',
+        whereArgs: [r['groupId']],
+      );
+    }
+    await setSetting('maint.reminderFix', '1');
   }
 
   /// id → 名称（一次查回，避免 N 次查询）

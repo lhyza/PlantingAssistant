@@ -27,7 +27,10 @@ class _TodayPageState extends State<TodayPage> {
   List<ReminderGroup> groups = [];
   List<GardenRecord> recent = [];
   Map<String, String> batchNames = {};
+  Map<String, String> batchCrops = {};
+  Map<String, int> alivePots = {};
   Map<String, StageSnapshot> snaps = {};
+  Set<String> deadIds = {};
   String cropId = '';
   String stripBatchId = '';
   bool loading = true;
@@ -67,6 +70,13 @@ class _TodayPageState extends State<TodayPage> {
     final rs = await repo.reminders();
     final rq = await repo.recordsSince(15, limit: 200);
     final map = <String, StageSnapshot>{};
+    final dead = await repo.deadBatchIds();
+    final bcs = await repo.batchCrops();
+    final opIds = <String>{
+      for (final r in rq) r.batchId,
+      for (final r in rq) ...r.opSkipped,
+    };
+    final pots = await repo.alivePotsByBatch(opIds);
     for (final b in (allMode ? all : bs)) {
       map[b.id] = await repo.snapshot(b);
     }
@@ -75,8 +85,15 @@ class _TodayPageState extends State<TodayPage> {
       crops = cs;
       cropId = sel;
       batches = bs;
+      deadIds = dead;
       batchNames = {for (final b in all) b.id: b.name};
-      groups = groupReminders(rs);
+      batchCrops = bcs;
+      alivePots = pots;
+      groups = liveReminderGroups(
+        rs,
+        batchIds: {for (final b in all) b.id},
+        deadBatchIds: dead,
+      );
       recent = rq;
       snaps = map;
       loading = false;
@@ -300,9 +317,13 @@ class _TodayPageState extends State<TodayPage> {
 
   /// 顶部阶段条当前展示的批次：先看用户点选，再看有没有当天/逾期提醒，
   /// 最后回落到本季开始日最新的一批（幼苗期最需要盯）。
+  List<Batch> get aliveBatches =>
+      batches.where((b) => !deadIds.contains(b.id)).toList();
+
   Batch? get _stripBatch {
-    if (batches.isEmpty) return null;
-    for (final b in batches) {
+    final list = aliveBatches;
+    if (list.isEmpty) return null;
+    for (final b in list) {
       if (b.id == stripBatchId) return b;
     }
     final urgent = <String>{};
@@ -311,12 +332,12 @@ class _TodayPageState extends State<TodayPage> {
         urgent.add(r.batchId);
       }
     }
-    for (final b in batches) {
+    for (final b in list) {
       if (urgent.contains(b.id)) return b;
     }
-    var best = batches.first;
+    var best = list.first;
     var bestD = repo.batchBaseDate(best);
-    for (final b in batches.skip(1)) {
+    for (final b in list.skip(1)) {
       final d = repo.batchBaseDate(b);
       if (d.isAfter(bestD)) {
         best = b;
@@ -474,13 +495,13 @@ class _TodayPageState extends State<TodayPage> {
                 valueColor: const AlwaysStoppedAnimation(kGreen),
               ),
             ),
-            if (batches.length > 1) ...[
+            if (aliveBatches.length > 1) ...[
               const SizedBox(height: 9),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    for (final x in batches)
+                    for (final x in aliveBatches)
                       Padding(
                         padding: const EdgeInsets.only(right: 7),
                         child: GestureDetector(
@@ -652,7 +673,13 @@ class _TodayPageState extends State<TodayPage> {
                 ),
               ),
             ),
-            child: OpRecordTile(records: map[k]!, batchNames: batchNames),
+            child: OpRecordTile(
+              records: map[k]!,
+              batchNames: batchNames,
+              batchCrops: batchCrops,
+              crops: {for (final c in crops) c.id: c},
+              alivePots: alivePots,
+            ),
           ),
         ),
     ];

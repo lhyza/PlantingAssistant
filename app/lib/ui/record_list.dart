@@ -35,6 +35,9 @@ class _RecordListPageState extends State<RecordListPage> {
   final List<List<GardenRecord>> groups = [];
   final Set<String> _seenOps = {};
   Map<String, String> batchNames = {};
+  Map<String, String> batchCrops = {};
+  Map<String, Crop> crops = {};
+  Map<String, int> alivePots = {};
   bool loading = true;
   bool more = true;
   int total = 0;
@@ -65,8 +68,23 @@ class _RecordListPageState extends State<RecordListPage> {
 
   Future<void> _init() async {
     batchNames = await Repo.instance.batchNames();
+    batchCrops = await Repo.instance.batchCrops();
+    crops = {for (final c in await Repo.instance.cropsForBrowse()) c.id: c};
     total = await Repo.instance.recordCount(photo: widget.photo);
     await _loadMore();
+  }
+
+  /// 当前列表里出现的批次（含未施快照）的存活盆数。
+  Future<void> _loadPots() async {
+    final ids = <String>{
+      for (final g in groups)
+        for (final r in g) r.batchId,
+      for (final g in groups)
+        for (final r in g) ...r.opSkipped,
+    };
+    final m = await Repo.instance.alivePotsByBatch(ids);
+    if (!mounted) return;
+    setState(() => alivePots = m);
   }
 
   /// 取下一页（30 条）。合并模式下按 opId 把整组补齐，避免一次操作被分页切开。
@@ -93,6 +111,7 @@ class _RecordListPageState extends State<RecordListPage> {
         loading = false;
         more = rows.length == _page;
       });
+      await _loadPots();
       return;
     }
     final rows = await Repo.instance.records(
@@ -183,6 +202,9 @@ class _RecordListPageState extends State<RecordListPage> {
                             child: OpRecordTile(
                               records: g,
                               batchNames: batchNames,
+                              batchCrops: batchCrops,
+                              crops: crops,
+                              alivePots: alivePots,
                             ),
                           ),
                         );
@@ -257,6 +279,9 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
   late int i = widget.index;
   Map<String, String> names = {};
   List<GardenRecord> siblings = [];
+  Map<String, String> batchCrops = {};
+  Map<String, Crop> crops = {};
+  Map<String, int> alivePots = {};
 
   List<List<GardenRecord>>? get _groups => widget.groups;
 
@@ -278,6 +303,8 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
     names = widget.batchNames.isEmpty
         ? await Repo.instance.batchNames()
         : widget.batchNames;
+    crops = {for (final c in await Repo.instance.cropsForBrowse()) c.id: c};
+    batchCrops = await Repo.instance.batchCrops();
     final r = _head;
     if (_groups != null) {
       siblings = _cur;
@@ -286,10 +313,60 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
     } else {
       siblings = [];
     }
+    final ids = <String>{for (final e in siblings) e.batchId, ...r.opSkipped};
+    alivePots = await Repo.instance.alivePotsByBatch(ids);
     if (mounted) setState(() {});
   }
 
   String _name(String id) => names[id] ?? '未命名批次';
+
+  int _pots(List<String> ids) =>
+      ids.fold<int>(0, (a, id) => a + (alivePots[id] ?? 0));
+
+  /// 详情里按作物分组：每作物一行「N批(M盆)」，批次名换行列出。
+  Widget _batchGroups(List<String> ids, Color color) {
+    final byCrop = <String, List<String>>{};
+    for (final id in ids) {
+      byCrop.putIfAbsent(batchCrops[id] ?? '', () => []).add(id);
+    }
+    final entries = byCrop.entries.toList()
+      ..sort((a, b) {
+        final oa = crops[a.key]?.sortOrder ?? 1 << 20;
+        final ob = crops[b.key]?.sortOrder ?? 1 << 20;
+        if (oa != ob) return oa.compareTo(ob);
+        return a.key.compareTo(b.key);
+      });
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final e in entries) ...[
+          Row(
+            children: [
+              CropIcon(
+                iconRef: crops[e.key]?.iconImage ?? '',
+                emoji: crops[e.key]?.emoji ?? '🌱',
+                size: 16,
+                fontSize: 14,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '${e.value.length}批(${_pots(e.value)}盆)',
+                style: tBody.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 20, top: 2),
+            child: Text(
+              e.value.map(_name).join('、'),
+              style: tSub.copyWith(color: color),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ],
+    );
+  }
 
   Widget _batchInfo(GardenRecord r) {
     final applied = siblings.isEmpty
@@ -297,56 +374,28 @@ class _RecordDetailPageState extends State<RecordDetailPage> {
         : siblings.map((e) => e.batchId).toList();
     final skipped = r.opSkipped;
     if (applied.isEmpty && skipped.isEmpty) return const SizedBox.shrink();
-    final singleApplied = applied.length == 1;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
         decoration: cardDeco(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (singleApplied)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 2),
-                    child: Text('所属批次', style: tSub),
-                  )
-                else
-                  Pill('施用 ${applied.length}', bg: kGreenBg, fg: kGreen),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    applied.map(_name).join('、'),
-                    style: tBody.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([appliedNameColor, skippedNameColor]),
+          builder: (_, __) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Pill('施用 ${applied.length} 批', bg: kGreenBg, fg: kGreen),
+              const SizedBox(height: 8),
+              _batchGroups(applied, appliedNameColor.value),
+              if (skipped.isNotEmpty) ...[
+                const Divider(height: 12),
+                const SizedBox(height: 4),
+                Pill('未施 ${skipped.length} 批', bg: kAmberBg, fg: kAmber),
+                const SizedBox(height: 8),
+                _batchGroups(skipped, skippedNameColor.value),
               ],
-            ),
-            ValueListenableBuilder<bool>(
-              valueListenable: showSkippedRecords,
-              builder: (_, show, __) => !show || skipped.isEmpty
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Pill('本次忽略', bg: kAmberBg, fg: kAmber),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              skipped.map(_name).join('、'),
-                              style: tBody.copyWith(color: kAmber),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -532,6 +581,81 @@ String productSummary(GardenRecord r) {
   return m.isEmpty ? base : '$base · $m';
 }
 
+/// 一次操作涉及的批次按作物汇总：批次数 + 当前存活盆数。
+class CropSummary {
+  const CropSummary(this.crop, this.batches, this.pots);
+  final Crop? crop;
+  final int batches;
+  final int pots;
+
+  String get label => '$batches批($pots盆)';
+}
+
+List<CropSummary> summariesByCrop(
+  Iterable<String> batchIds, {
+  required Map<String, String> batchCrops,
+  required Map<String, Crop> crops,
+  required Map<String, int> alivePots,
+}) {
+  final acc = <String, List<int>>{};
+  for (final id in batchIds) {
+    final cid = batchCrops[id] ?? '';
+    final a = acc.putIfAbsent(cid, () => [0, 0]);
+    a[0] += 1;
+    a[1] += alivePots[id] ?? 0;
+  }
+  int order(String cid) => crops[cid]?.sortOrder ?? 99999;
+  String name(String cid) => crops[cid]?.name ?? '';
+  final ids = acc.keys.toList()
+    ..sort((a, b) {
+      final d = order(a).compareTo(order(b));
+      return d == 0 ? name(a).compareTo(name(b)) : d;
+    });
+  return [
+    for (final cid in ids) CropSummary(crops[cid], acc[cid]![0], acc[cid]![1]),
+  ];
+}
+
+/// `施用：🍓13批(33盆)  🍇2批(3盆)`，按作物分组、允许换行。
+class CropSummaryText extends StatelessWidget {
+  const CropSummaryText({
+    super.key,
+    required this.prefix,
+    required this.groups,
+    required this.color,
+  });
+
+  final String prefix;
+  final List<CropSummary> groups;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 10,
+      runSpacing: 3,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(prefix, style: tSub.copyWith(color: color)),
+        for (final g in groups)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CropIcon(
+                iconRef: g.crop?.iconImage ?? '',
+                emoji: g.crop?.emoji ?? '🌱',
+                size: 15,
+                fontSize: 13,
+              ),
+              const SizedBox(width: 3),
+              Text(g.label, style: tSub.copyWith(color: color)),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
 /// 列表里复用的记录卡片（操作记录与批次详情共用）。
 class RecordTile extends StatelessWidget {
   const RecordTile({super.key, required this.record, this.showBatch = false});
@@ -618,19 +742,29 @@ class OpRecordTile extends StatelessWidget {
     super.key,
     required this.records,
     required this.batchNames,
+    this.batchCrops = const {},
+    this.crops = const {},
+    this.alivePots = const {},
   });
 
   final List<GardenRecord> records;
   final Map<String, String> batchNames;
+  final Map<String, String> batchCrops;
+  final Map<String, Crop> crops;
+  final Map<String, int> alivePots;
 
-  String _name(String id) => batchNames[id] ?? '未命名批次';
+  String _prefix(String type) => switch (type) {
+    '拍照' => '拍摄：',
+    '其他' => '记录：',
+    _ => '施用：',
+  };
 
   @override
   Widget build(BuildContext context) {
     final r = records.first;
-    final multi = records.length > 1 || r.opSkipped.isNotEmpty;
-    final applied = records.map((e) => _name(e.batchId)).toList();
-    final skipped = r.opSkipped.map(_name).toList();
+    final appliedIds = records.map((e) => e.batchId).toList();
+    final skippedIds = r.opSkipped;
+    final showSkip = skippedIds.isNotEmpty && showSkippedRecords.value;
     return ListenableBuilder(
       listenable: Listenable.merge([
         appliedNameColor,
@@ -691,15 +825,27 @@ class OpRecordTile extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
-                  if (applied.isNotEmpty)
-                    Text(
-                      '${multi ? '施用：' : ''}${applied.join('、')}',
-                      style: tSub.copyWith(color: appliedNameColor.value),
+                  if (appliedIds.isNotEmpty)
+                    CropSummaryText(
+                      prefix: _prefix(r.type),
+                      groups: summariesByCrop(
+                        appliedIds,
+                        batchCrops: batchCrops,
+                        crops: crops,
+                        alivePots: alivePots,
+                      ),
+                      color: appliedNameColor.value,
                     ),
-                  if (showSkippedRecords.value && skipped.isNotEmpty)
-                    Text(
-                      '未施：${skipped.join('、')}',
-                      style: tSub.copyWith(color: skippedNameColor.value),
+                  if (showSkip)
+                    CropSummaryText(
+                      prefix: '未施：',
+                      groups: summariesByCrop(
+                        skippedIds,
+                        batchCrops: batchCrops,
+                        crops: crops,
+                        alivePots: alivePots,
+                      ),
+                      color: skippedNameColor.value,
                     ),
                 ],
               ),

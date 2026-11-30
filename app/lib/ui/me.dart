@@ -37,11 +37,17 @@ class _MePageState extends State<MePage> {
       activeOnly: true,
       includeExpired: true,
     );
+    final names = await Repo.instance.batchNames();
+    final dead = await Repo.instance.deadBatchIds();
     final on = await Repo.instance.setting('notify');
     if (mounted) {
       setState(() {
         stats = s;
-        notifyCount = groupReminders(rems).length;
+        notifyCount = liveReminderGroups(
+          rems,
+          batchIds: names.keys.toSet(),
+          deadBatchIds: dead,
+        ).length;
         notifyOn = on != '0';
       });
     }

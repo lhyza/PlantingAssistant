@@ -20,8 +20,34 @@ Future<void> openCompleteReminder(
   required String Function(String) batchName,
   VoidCallback? onChanged,
 }) async {
-  final items = g.items;
+  var items = g.items;
   if (items.isEmpty) return;
+  final names = await Repo.instance.batchNames();
+  final dead = await Repo.instance.deadBatchIds();
+  final dropped = items
+      .where((r) => !names.containsKey(r.batchId) || dead.contains(r.batchId))
+      .length;
+  items = items
+      .where((r) => names.containsKey(r.batchId) && !dead.contains(r.batchId))
+      .toList();
+  if (items.isEmpty) {
+    final cancel = await confirm(
+      pageContext,
+      '这个提醒已经停了',
+      body: '它关联的批次都已删除或全死，继续保留也不会再提醒。要取消这组提醒吗？',
+      ok: '取消提醒',
+    );
+    if (cancel == true) {
+      await Repo.instance.cancelReminder(
+        g.head,
+        wholeGroup: g.items.length > 1,
+      );
+      Notify.instance.reschedule();
+      bump();
+      onChanged?.call();
+    }
+    return;
+  }
   final selected = <String>{for (final r in items) r.id};
   var done = DateTime.now();
   final ok = await showDialog<bool>(
@@ -45,6 +71,13 @@ Future<void> openCompleteReminder(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (dropped > 0) ...[
+                      Text(
+                        '已跳过 $dropped 个已停止的批次。',
+                        style: tTiny.copyWith(color: kAmber),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     Text('完成日期', style: tSub),
                     const SizedBox(height: 6),
                     InkWell(
@@ -210,6 +243,7 @@ Future<void> openCompleteReminder(
         type: g.kind,
         date: fmtDay(done),
         title: g.title,
+        notes: g.notes,
         fromReminder: g.title,
       ),
     ),

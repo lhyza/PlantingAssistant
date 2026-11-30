@@ -6,6 +6,7 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../core/util.dart';
+import 'models.dart';
 import 'repo.dart';
 
 class Notify {
@@ -90,10 +91,7 @@ class Notify {
 
     // 每条提醒：到期日 09:00（未来 30 天内）
     final today = dateOnly(DateTime.now());
-    final list = await Repo.instance.reminders(
-      activeOnly: true,
-      includeExpired: false,
-    );
+    final list = await _liveReminders();
     final batches = {for (final b in await Repo.instance.batches()) b.id: b};
     for (final r in list) {
       final due = parseDay(r.nextDueAt);
@@ -121,10 +119,20 @@ class Notify {
     }
   }
 
-  Future<String> _summaryBody() async {
+  /// 只算生效行：批次还在、批次没全死。
+  Future<List<Reminder>> _liveReminders() async {
     final repo = Repo.instance;
-    final today = todayStr();
     final all = await repo.reminders(activeOnly: true, includeExpired: false);
+    final names = await repo.batchNames();
+    final dead = await repo.deadBatchIds();
+    return all
+        .where((r) => names.containsKey(r.batchId) && !dead.contains(r.batchId))
+        .toList();
+  }
+
+  Future<String> _summaryBody() async {
+    final today = todayStr();
+    final all = await _liveReminders();
     final overdue = all.where((r) => r.nextDueAt.compareTo(today) < 0).length;
     final due = all.where((r) => r.nextDueAt == today).length;
     if (overdue == 0 && due == 0) return '今天没有到期的农事，去看看吧';
@@ -136,10 +144,7 @@ class Notify {
 
   Future<String> _overdueBody() async {
     final today = todayStr();
-    final all = await Repo.instance.reminders(
-      activeOnly: true,
-      includeExpired: false,
-    );
+    final all = await _liveReminders();
     final overdue = all.where((r) => r.nextDueAt.compareTo(today) < 0).toList();
     if (overdue.isEmpty) return '今天的农事都完成了 🌿';
     if (overdue.length == 1) return '${overdue.first.title} 还没做';

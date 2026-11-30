@@ -11,7 +11,7 @@ import 'models.dart';
 import 'repo.dart';
 
 const String kFormat = 'planting.data';
-const int kSchema = 6;
+const int kSchema = 7;
 const String kAppVersion = '1.0.0';
 
 const Map<String, String> kKindNames = {
@@ -214,6 +214,30 @@ class Transfer {
         final list = await _repo.materials(kind);
         base['count'] = list.length;
         base['items'] = list.map((m) => m.toMap()).toList();
+        final combos = await _repo.combos(kind);
+        base['combos'] = combos
+            .map(
+              (c) => {
+                'id': c.id,
+                'kind': c.kind,
+                'name': c.name,
+                'items': c.items,
+                'memberNames': [
+                  for (final id in c.items)
+                    () {
+                      for (final m in list) {
+                        if (m.id == id) return m.name;
+                      }
+                      return '';
+                    }(),
+                ],
+                'sortOrder': c.sortOrder,
+                'rev': c.rev,
+                'createdAt': c.createdAt,
+                'updatedAt': c.updatedAt,
+              },
+            )
+            .toList();
         break;
       case 'stage':
         final d = await Db.instance.db;
@@ -505,10 +529,12 @@ class Transfer {
       final pots = (data['pots'] as List? ?? const []);
       if (pots.isNotEmpty) {
         diffs.add(ImportDiff('盆状态 ${pots.length} 条', 'add', detail: '随批次合并'));
-      final logs = (data['reminderLogs'] as List? ?? const []);
-      if (logs.isNotEmpty) {
-        diffs.add(ImportDiff('提醒历史 ${logs.length} 条', 'add', detail: '新增，不覆盖已有'));
-      }
+        final logs = (data['reminderLogs'] as List? ?? const []);
+        if (logs.isNotEmpty) {
+          diffs.add(
+            ImportDiff('提醒历史 ${logs.length} 条', 'add', detail: '新增，不覆盖已有'),
+          );
+        }
       }
       return ImportPlan(
         fileName: plan.fileName,
@@ -725,6 +751,53 @@ class Transfer {
             }
           } else {
             skipped++;
+          }
+        }
+        if (plan.kind == 'fertilizer' || plan.kind == 'medicine') {
+          final mats = await txn.query(
+            'materials',
+            where: 'kind = ? AND deletedAt IS NULL',
+            whereArgs: [plan.kind],
+          );
+          final byId = {for (final r in mats) r['id'] as String: r};
+          final byName = {
+            for (final r in mats)
+              (r['name'] as String? ?? '').trim(): r['id'] as String,
+          };
+          for (final raw in (plan.payload!['combos'] as List? ?? const [])) {
+            if (forcedSkip) continue;
+            final m = Map<String, dynamic>.from(raw as Map);
+            final id = (m['id'] ?? '').toString();
+            final name = (m['name'] as String? ?? '').trim();
+            if (id.isEmpty || name.isEmpty) continue;
+            final oldItems = (m['items'] as List? ?? const [])
+                .map((e) => e.toString())
+                .toList();
+            final names = (m['memberNames'] as List? ?? const [])
+                .map((e) => e.toString().trim())
+                .toList();
+            final items = <String>[];
+            for (var i = 0; i < oldItems.length; i++) {
+              final oid = oldItems[i];
+              if (byId.containsKey(oid)) {
+                items.add(oid);
+                continue;
+              }
+              final hit = i < names.length ? byName[names[i]] : null;
+              if (hit != null) items.add(hit);
+            }
+            if (items.length < 2) continue;
+            await txn.insert('supply_combos', {
+              'id': id,
+              'kind': plan.kind,
+              'name': name,
+              'items': jsonEncode(items),
+              'sortOrder': (m['sortOrder'] as num?)?.toInt() ?? 0,
+              'rev': (m['rev'] as num?)?.toInt() ?? 1,
+              'createdAt': m['createdAt'] as String? ?? '',
+              'updatedAt': m['updatedAt'] as String? ?? '',
+              'deletedAt': null,
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
           }
         }
         if (plan.kind == 'stage') {

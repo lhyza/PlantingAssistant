@@ -20,7 +20,7 @@ class Db {
     final path = p.join(dir.path, 'planting.db');
     _db = await openDatabase(
       path,
-      version: 12,
+      version: 13,
       onUpgrade: (d, oldV, newV) async {
         if (oldV < 2) {
           await d.execute('ALTER TABLE crops ADD COLUMN image TEXT');
@@ -179,6 +179,16 @@ class Db {
             await d.execute('ALTER TABLE crops ADD COLUMN iconImage TEXT');
           } catch (_) {}
         }
+        if (oldV < 13) {
+          // v2.1.0：常用复配组合（成员只存物料 id）
+          await d.execute('''CREATE TABLE IF NOT EXISTS supply_combos(
+        id TEXT PRIMARY KEY, kind TEXT, name TEXT, items TEXT,
+        sortOrder INTEGER DEFAULT 0, rev INTEGER DEFAULT 1,
+        createdAt TEXT, updatedAt TEXT, deletedAt TEXT)''');
+          await d.execute(
+            'CREATE INDEX IF NOT EXISTS idx_combo_kind ON supply_combos(kind)',
+          );
+        }
       },
       onConfigure: (d) async {
         await d.execute('PRAGMA foreign_keys = OFF');
@@ -263,6 +273,10 @@ class Db {
         id TEXT PRIMARY KEY, batchId TEXT, idx INTEGER DEFAULT 1,
         state TEXT DEFAULT 'alive', note TEXT, changedAt TEXT,
         rev INTEGER DEFAULT 1, createdAt TEXT, updatedAt TEXT, deletedAt TEXT)''',
+      '''CREATE TABLE supply_combos(
+        id TEXT PRIMARY KEY, kind TEXT, name TEXT, items TEXT,
+        sortOrder INTEGER DEFAULT 0, rev INTEGER DEFAULT 1,
+        createdAt TEXT, updatedAt TEXT, deletedAt TEXT)''',
       '''CREATE TABLE lib_meta(
         kind TEXT PRIMARY KEY, libraryId TEXT, name TEXT, updatedAt TEXT,
         revision INTEGER DEFAULT 1)''',
@@ -278,6 +292,7 @@ class Db {
       'CREATE INDEX idx_rec_date ON records(date)',
       'CREATE INDEX idx_mat_kind ON materials(kind)',
       'CREATE INDEX idx_pot_batch ON pots(batchId)',
+      'CREATE INDEX idx_combo_kind ON supply_combos(kind)',
       'CREATE INDEX idx_rem_batch ON reminders(batchId)',
       'CREATE INDEX idx_rlog_done ON reminder_logs(doneAt DESC)',
     ];

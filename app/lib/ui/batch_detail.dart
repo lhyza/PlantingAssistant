@@ -35,6 +35,7 @@ class _BatchDetailPageState extends State<BatchDetailPage> {
   int opTotal = 0;
   int photoTotal = 0;
   PotStats potStats = PotStats();
+  Map<int, Pot> potMap = {};
   bool loading = true;
 
   @override
@@ -57,6 +58,7 @@ class _BatchDetailPageState extends State<BatchDetailPage> {
     final opN = await repo.recordCount(batchId: batch.id);
     final photoN = await repo.recordCount(batchId: batch.id, photo: true);
     final ps = await repo.potStats(batch.id);
+    final pots = await repo.pots(batch.id);
     if (!mounted) return;
     setState(() {
       b = batch;
@@ -68,6 +70,7 @@ class _BatchDetailPageState extends State<BatchDetailPage> {
       opTotal = opN;
       photoTotal = photoN;
       potStats = ps;
+      potMap = {for (final p in pots) p.idx: p};
       loading = false;
     });
   }
@@ -169,8 +172,10 @@ class _BatchDetailPageState extends State<BatchDetailPage> {
                       ),
                     ),
                     const Spacer(),
-                    if (batch.stuntedSince != null)
-                      const Pill('僵苗暂停中', bg: kAmberBg, fg: kAmber),
+                    if (potStats.allDead)
+                      const Pill('进度停止', bg: kRedBg, fg: kRedDeep)
+                    else if (potStats.alive == 0 && potStats.stunted > 0)
+                      const Pill('进度暂停', bg: kAmberBg, fg: kAmber),
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -185,7 +190,7 @@ class _BatchDetailPageState extends State<BatchDetailPage> {
                     children: [
                       if (potStats.dead > 0) ...[
                         Text(
-                          '已死亡 ${potStats.dead} 盆',
+                          potStats.deathText,
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -196,7 +201,7 @@ class _BatchDetailPageState extends State<BatchDetailPage> {
                       ],
                       if (potStats.stunted > 0)
                         Text(
-                          '僵苗 ${potStats.stunted} 盆',
+                          potStats.stuntedText,
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -598,6 +603,14 @@ class _BatchDetailPageState extends State<BatchDetailPage> {
     _load();
   }
 
+  String _potLabel(int idx) {
+    final p = potMap[idx];
+    if (p == null) return '盆$idx';
+    if (p.state == 'dead') return '盆$idx·阵亡';
+    if (p.state == 'stunted') return '盆$idx·僵苗';
+    return '盆$idx';
+  }
+
   /// 批次详情里的照片小卡：按原始比例显示，点开进图片墙。
   List<Widget> _photoTiles(Batch batch, List<GardenRecord> list) {
     return [
@@ -640,7 +653,7 @@ class _BatchDetailPageState extends State<BatchDetailPage> {
                           borderRadius: BorderRadius.circular(7),
                         ),
                         child: Text(
-                          r.potIndex > 0 ? '盆${r.potIndex}' : r.date,
+                          r.potIndex > 0 ? _potLabel(r.potIndex) : r.date,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 10.5,

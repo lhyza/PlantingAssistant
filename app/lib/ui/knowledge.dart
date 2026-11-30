@@ -10,6 +10,7 @@ import '../data/repo.dart';
 import 'ai_preview_page.dart';
 import 'ai_template_page.dart';
 import 'common.dart';
+import 'combo_edit.dart';
 import 'image_crop.dart';
 import 'image_tile.dart';
 import 'kb_detail.dart';
@@ -32,6 +33,8 @@ class _KnowledgePageState extends State<KnowledgePage>
   List<Soil> soils = [];
   List<Supply> fertilizers = [];
   List<Supply> medicines = [];
+  List<SupplyCombo> fertilizerCombos = [];
+  List<SupplyCombo> medicineCombos = [];
   bool loading = true;
 
   @override
@@ -50,6 +53,8 @@ class _KnowledgePageState extends State<KnowledgePage>
     final ss = sel.isEmpty ? <Soil>[] : await repo.soils(sel);
     final fers = await repo.materials('fertilizer');
     final meds = await repo.materials('medicine');
+    final fCombos = await repo.combos('fertilizer');
+    final mCombos = await repo.combos('medicine');
     if (!mounted) return;
     setState(() {
       crops = cs;
@@ -59,6 +64,8 @@ class _KnowledgePageState extends State<KnowledgePage>
       soils = ss;
       fertilizers = fers;
       medicines = meds;
+      fertilizerCombos = fCombos;
+      medicineCombos = mCombos;
       loading = false;
     });
   }
@@ -197,15 +204,14 @@ class _KnowledgePageState extends State<KnowledgePage>
           badge: v.category,
           image: v.image,
           pending: v.imgPending,
-          onImageTap: v.image.isEmpty ? null : () => _cropImageOf(
-            v.image,
-            (ref) async {
-              v.image = ref;
-              v.imgPending = false;
-              await Repo.instance.saveVariety(v);
-              _load();
-            },
-          ),
+          onImageTap: v.image.isEmpty
+              ? null
+              : () => _cropImageOf(v.image, (ref) async {
+                  v.image = ref;
+                  v.imgPending = false;
+                  await Repo.instance.saveVariety(v);
+                  _load();
+                }),
           tags: [
             if (v.sweetness.isNotEmpty) '甜度 ${v.sweetness}',
             if (v.fruitSize.isNotEmpty) v.fruitSize,
@@ -241,16 +247,19 @@ class _KnowledgePageState extends State<KnowledgePage>
           badge: p.category,
           image: p.image,
           pending: p.imgPending,
-          onImageTap: p.image.isEmpty ? null : () => _cropImageOf(
-            p.image,
-            (ref) async {
-              p.image = ref;
-              p.imgPending = false;
-              await Repo.instance.savePest(p);
-              _load();
-            },
-          ),
-          tags: [p.crops.isEmpty ? '通用' : '影响 ${p.cropsText({for (final c in crops) c.id: c.name})}'],
+          onImageTap: p.image.isEmpty
+              ? null
+              : () => _cropImageOf(p.image, (ref) async {
+                  p.image = ref;
+                  p.imgPending = false;
+                  await Repo.instance.savePest(p);
+                  _load();
+                }),
+          tags: [
+            p.crops.isEmpty
+                ? '通用'
+                : '影响 ${p.cropsText({for (final c in crops) c.id: c.name})}',
+          ],
           note: p.symptoms,
           incomplete: p.incomplete,
           onTap: () async {
@@ -293,41 +302,108 @@ class _KnowledgePageState extends State<KnowledgePage>
 
   Widget _materialList(List<Supply> list, String kind) {
     final fer = kind == 'fertilizer';
+    final combos = fer ? fertilizerCombos : medicineCombos;
     return _list(
       count: list.length,
       label: '条',
       empty: fer ? '还没有肥料，点右上角把你常用的肥记下来' : '还没有药品，点右上角把常用药记下来',
       onAdd: () => _openEdit(fer ? 2 : 3, null, kind: kind),
-      children: list.map((m) {
-        return _card(
-          title: m.name,
-          badge: '',
-          image: m.image,
-          tags: [],
-          tags2: [
-            if (m.methodsText.isNotEmpty) m.methodsText,
-            if (m.ratio.isNotEmpty) '兑水 ${m.ratio}',
-          ],
-          tagWidgets2: [
-            ScopeTag(
-              text: _scopeLabel(m),
-              off: m.scope == 'disabled' && m.disabledCrops.isNotEmpty,
-            ),
-          ],
-          note: m.notes,
-          incomplete: m.incomplete,
-          onTap: () async {
-            await Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => MaterialDetailPage(materialId: m.id),
+      onCombo: () => _openCombo(null, kind),
+      children: [
+        for (final c in combos) _comboCard(c, list, kind),
+        ...list.map((m) {
+          return _card(
+            title: m.name,
+            badge: '',
+            image: m.image,
+            tags: [],
+            tags2: [
+              if (m.methodsText.isNotEmpty) m.methodsText,
+              if (m.ratio.isNotEmpty) '兑水 ${m.ratio}',
+            ],
+            tagWidgets2: [
+              ScopeTag(
+                text: _scopeLabel(m),
+                off: m.scope == 'disabled' && m.disabledCrops.isNotEmpty,
               ),
-            );
-            _load();
-          },
-        );
-      }).toList(),
+            ],
+            note: m.notes,
+            incomplete: m.incomplete,
+            onTap: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => MaterialDetailPage(materialId: m.id),
+                ),
+              );
+              _load();
+            },
+          );
+        }),
+      ],
     );
+  }
+
+  Widget _comboCard(SupplyCombo c, List<Supply> supplies, String kind) {
+    final names = <String>[];
+    for (final id in c.items) {
+      for (final s in supplies) {
+        if (s.id == id) {
+          names.add(s.name);
+          break;
+        }
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => _openCombo(c, kind),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
+          decoration: cardDeco(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      c.name,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text('复配 ${names.length} 种', style: tTiny),
+                  const Icon(Icons.chevron_right, size: 16, color: kInk3),
+                ],
+              ),
+              if (names.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    names.join(' · '),
+                    style: tSub,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openCombo(SupplyCombo? c, String kind) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ComboEditPage(comboId: c?.id, kind: kind),
+      ),
+    ).then((_) => _load());
   }
 
   String _scopeLabel(Supply m) {
@@ -400,41 +476,40 @@ class _KnowledgePageState extends State<KnowledgePage>
   }
 
   Future<void> _errorDialog(String msg) => showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('导入失败'),
-          content: SingleChildScrollView(child: Text(msg)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('知道了'),
-            ),
-          ],
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('导入失败'),
+      content: SingleChildScrollView(child: Text(msg)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('知道了'),
         ),
-      );
+      ],
+    ),
+  );
 
   Future<void> _resultDialog(AiImportResult res) => showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('导入完成'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${aiKindName(res.kind)} · ${res.cropName}'),
-              const SizedBox(height: 8),
-              Text('新增 ${res.added} 条 · 更新 ${res.updated} 条 · 合并 ${res.merged} 条'),
-              if (res.skipped > 0) Text('跳过 ${res.skipped} 条'),
-              if (res.failed > 0) Text('失败 ${res.failed} 条'),
-              if (res.pending > 0)
-                Text('保存了 ${res.images} 张图片，带「!」的点缩略图可以裁剪'),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('好')),
-          ],
-        ),
-      );
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('导入完成'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${aiKindName(res.kind)} · ${res.cropName}'),
+          const SizedBox(height: 8),
+          Text('新增 ${res.added} 条 · 更新 ${res.updated} 条 · 合并 ${res.merged} 条'),
+          if (res.skipped > 0) Text('跳过 ${res.skipped} 条'),
+          if (res.failed > 0) Text('失败 ${res.failed} 条'),
+          if (res.pending > 0) Text('保存了 ${res.images} 张图片，带「!」的点缩略图可以裁剪'),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('好')),
+      ],
+    ),
+  );
 
   void _openEdit(int tab, String? id, {String kind = 'fertilizer'}) {
     Navigator.push(
@@ -458,6 +533,7 @@ class _KnowledgePageState extends State<KnowledgePage>
     required VoidCallback onAdd,
     VoidCallback? onAi,
     VoidCallback? onImport,
+    VoidCallback? onCombo,
     required List<Widget> children,
   }) {
     final toolStyle = TextButton.styleFrom(
@@ -478,7 +554,9 @@ class _KnowledgePageState extends State<KnowledgePage>
                 onPressed: onAi,
                 icon: const Icon(Icons.auto_awesome, size: 15),
                 label: const Text('AI模板', style: TextStyle(fontSize: 12.5)),
-                style: toolStyle.copyWith(foregroundColor: const WidgetStatePropertyAll(kGreen)),
+                style: toolStyle.copyWith(
+                  foregroundColor: const WidgetStatePropertyAll(kGreen),
+                ),
               ),
             if (onImport != null)
               TextButton(
@@ -495,6 +573,21 @@ class _KnowledgePageState extends State<KnowledgePage>
                   ],
                 ),
               ),
+            if (onCombo != null)
+              TextButton(
+                onPressed: onCombo,
+                style: toolStyle.copyWith(
+                  foregroundColor: const WidgetStatePropertyAll(kGreen),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.join_full, size: 15),
+                    SizedBox(width: 2),
+                    Text('复配', style: TextStyle(fontSize: 12.5)),
+                  ],
+                ),
+              ),
             if (onAi != null || onImport != null) const SizedBox(width: 2),
             TextButton(
               onPressed: onAdd,
@@ -508,7 +601,10 @@ class _KnowledgePageState extends State<KnowledgePage>
                   SizedBox(width: 1),
                   Text(
                     '新增',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ],
               ),
@@ -596,7 +692,10 @@ class _KnowledgePageState extends State<KnowledgePage>
                               decoration: BoxDecoration(
                                 color: kAmber,
                                 shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 1.5),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 1.5,
+                                ),
                               ),
                               child: const Text(
                                 '!',

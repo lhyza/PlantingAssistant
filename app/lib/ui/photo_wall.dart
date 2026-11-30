@@ -34,8 +34,17 @@ class _PhotoWallPageState extends State<PhotoWallPage> {
   int? pot; // null = 所有
   bool loading = true;
   bool more = true;
+  Map<int, Pot> potMap = {};
 
   bool get byPot => widget.photoMode == 'pot' && widget.potCount > 1;
+
+  String _potLabel(int idx) {
+    final p = potMap[idx];
+    if (p == null) return '盆$idx';
+    if (p.state == 'dead') return '盆$idx·阵亡';
+    if (p.state == 'stunted') return '盆$idx·僵苗';
+    return '盆$idx';
+  }
 
   @override
   void initState() {
@@ -49,6 +58,8 @@ class _PhotoWallPageState extends State<PhotoWallPage> {
       more = true;
       setState(() => loading = true);
     }
+    final pots = await Repo.instance.pots(widget.batchId);
+    potMap = {for (final p in pots) p.idx: p};
     final rows = await Repo.instance.records(
       batchId: widget.batchId,
       photo: true,
@@ -99,7 +110,7 @@ class _PhotoWallPageState extends State<PhotoWallPage> {
                     _load(reset: true);
                   }),
                   for (var i = 1; i <= widget.potCount; i++)
-                    _chip('盆$i', pot == i, () {
+                    _chip(_potLabel(i), pot == i, () {
                       setState(() => pot = i);
                       _load(reset: true);
                     }),
@@ -145,12 +156,18 @@ class _PhotoWallPageState extends State<PhotoWallPage> {
                           child: _PhotoCard(
                             record: r,
                             showPot: byPot,
+                            potLabel: byPot && r.potIndex > 0
+                                ? _potLabel(r.potIndex)
+                                : null,
                             onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (_) => PhotoViewerPage(
                                   record: r,
                                   showPot: byPot,
+                                  potLabel: byPot && r.potIndex > 0
+                                      ? _potLabel(r.potIndex)
+                                      : null,
                                   onDelete: () => _delete(r),
                                 ),
                               ),
@@ -196,11 +213,13 @@ class _PhotoCard extends StatelessWidget {
   const _PhotoCard({
     required this.record,
     required this.showPot,
+    this.potLabel,
     this.onTap,
   });
 
   final GardenRecord record;
   final bool showPot;
+  final String? potLabel;
   final VoidCallback? onTap;
 
   @override
@@ -238,7 +257,7 @@ class _PhotoCard extends StatelessWidget {
               child: Row(
                 children: [
                   if (showPot && r.potIndex > 0) ...[
-                    Pill('盆${r.potIndex}', bg: kGreenBg, fg: kGreen),
+                    Pill(potLabel ?? '盆${r.potIndex}', bg: kGreenBg, fg: kGreen),
                     const SizedBox(width: 8),
                   ],
                   Expanded(
@@ -266,11 +285,13 @@ class PhotoViewerPage extends StatelessWidget {
     super.key,
     required this.record,
     this.showPot = false,
+    this.potLabel,
     this.onDelete,
   });
 
   final GardenRecord record;
   final bool showPot;
+  final String? potLabel;
   final Future<void> Function()? onDelete;
 
   @override
@@ -283,7 +304,7 @@ class PhotoViewerPage extends StatelessWidget {
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         title: Text(
-          showPot && r.potIndex > 0 ? '盆${r.potIndex}' : r.date,
+          showPot && r.potIndex > 0 ? (potLabel ?? '盆${r.potIndex}') : r.date,
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
         actions: [

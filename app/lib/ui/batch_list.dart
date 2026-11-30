@@ -22,9 +22,9 @@ class _BatchListPageState extends State<BatchListPage> {
   List<Batch> batches = [];
   Map<String, StageSnapshot> snaps = {};
   Map<String, int> openReminders = {};
-  Map<String, int> potDead = {};
-  Map<String, int> potStunt = {};
+  Map<String, PotStats> stats = {};
   String cropId = '';
+  String statusFilter = 'alive';
 
   @override
   void initState() {
@@ -46,15 +46,18 @@ class _BatchListPageState extends State<BatchListPage> {
     final all = await repo.batches();
     final map = <String, StageSnapshot>{};
     final rems = <String, int>{};
-    final dead = <String, int>{};
-    final stunt = <String, int>{};
+    final st = <String, PotStats>{};
+    final today = todayStr();
     for (final b in all) {
       map[b.id] = await repo.snapshot(b);
       final list = await repo.reminders(batchId: b.id);
-      rems[b.id] = list.length;
-      final ps = await repo.potStats(b.id);
-      dead[b.id] = ps.dead;
-      stunt[b.id] = ps.stunted;
+      // 「待办」只算今天到期 / 已逾期，未来的计划不占待办
+      rems[b.id] = list
+          .where(
+            (r) => r.nextDueAt.isNotEmpty && r.nextDueAt.compareTo(today) <= 0,
+          )
+          .length;
+      st[b.id] = await repo.potStats(b.id);
     }
     if (!mounted) return;
     setState(() {
@@ -62,16 +65,32 @@ class _BatchListPageState extends State<BatchListPage> {
       batches = all;
       snaps = map;
       openReminders = rems;
-      potDead = dead;
-      potStunt = stunt;
+      stats = st;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final shown = batches
+    final scoped = batches
         .where((b) => cropId.isEmpty || b.crop == cropId)
         .toList();
+    final aliveN = scoped.where((b) => (stats[b.id]?.alive ?? 0) > 0).length;
+    final stuntedN = scoped
+        .where(
+          (b) =>
+              (stats[b.id]?.alive ?? 0) == 0 && (stats[b.id]?.stunted ?? 0) > 0,
+        )
+        .length;
+    final deadN = scoped.where((b) => stats[b.id]?.allDead == true).length;
+    final shown = scoped.where((b) {
+      final st = stats[b.id];
+      return switch (statusFilter) {
+        'alive' => (st?.alive ?? 0) > 0,
+        'stunted' => (st?.alive ?? 0) == 0 && (st?.stunted ?? 0) > 0,
+        'dead' => st?.allDead == true,
+        _ => true,
+      };
+    }).toList();
     final groups = <String, List<Batch>>{};
     for (final b in shown) {
       groups.putIfAbsent(b.crop, () => []).add(b);
@@ -143,24 +162,93 @@ class _BatchListPageState extends State<BatchListPage> {
                 ),
               ),
             const SizedBox(height: 6),
+            if (stuntedN > 0 || deadN > 0) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _statusChip('全部', 'all', scoped.length),
+                      _statusChip('成活', 'alive', aliveN),
+                      if (stuntedN > 0) _statusChip('僵苗', 'stunted', stuntedN),
+                      if (deadN > 0) _statusChip('阵亡', 'dead', deadN),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 2),
+            ],
             if (groups.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(top: 30),
-                child: EmptyHint(text: '还没有批次。点「新建」建一个，比如「阳台花架 12 盆」'),
+              Padding(
+                padding: const EdgeInsets.only(top: 30),
+                child: EmptyHint(
+                  text: batches.isEmpty
+                      ? '还没有批次。点「新建」建一个，比如「阳台花架 12 盆」'
+                      : '没有符合条件的批次',
+                ),
               ),
             for (final entry in groups.entries) ...[
-              SectionTitle(
-                _cropName(entry.key),
-                leading: CropIcon(
-                  iconRef: _cropImage(entry.key),
-                  emoji: _cropEmoji(entry.key),
-                  size: 16,
-                ),
-                count: entry.value.length,
-                trailing: Text(
-                  '${entry.value.fold<int>(0, (a, b) => a + b.potCount)} ${_unit(entry.key)}',
-                  style: tTiny,
-                ),
+              Builder(
+                builder: (_) {
+                  final cropBatches = batches
+                      .where((b) => b.crop == entry.key)
+                      .toList();
+                  final sum = PotStats();
+                  for (final b in cropBatches) {
+                    final st = stats[b.id];
+                    if (st == null) continue;
+                    sum.alive += st.alive;
+                    sum.stunted += st.stunted;
+                    sum.dead += st.dead;
+                    sum.total += st.total;
+                  }
+                  return SectionTitle(
+                    _cropName(entry.key),
+                    leading: CropIcon(
+                      iconRef: _cropImage(entry.key),
+                      emoji: _cropEmoji(entry.key),
+                      size: 16,
+                    ),
+                    count: entry.value.length,
+                    trailing: Text.rich(
+                      TextSpan(
+                        style: tTiny,
+                        children: [
+                          if (sum.alive > 0)
+                            TextSpan(
+                              text: '${sum.alive}盆',
+                              style: const TextStyle(
+                                color: kGreen,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          if (sum.alive > 0 &&
+                              (sum.stunted > 0 || sum.dead > 0))
+                            const TextSpan(text: ' '),
+                          if (sum.stunted > 0)
+                            TextSpan(
+                              text: '僵${sum.stunted}',
+                              style: const TextStyle(
+                                color: kAmber,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          if (sum.stunted > 0 && sum.dead > 0)
+                            const TextSpan(text: ' '),
+                          if (sum.dead > 0)
+                            TextSpan(
+                              text: '阵亡${sum.dead}',
+                              style: const TextStyle(
+                                color: kRedDeep,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
               ...entry.value.map((b) => _batchCard(b)),
             ],
@@ -196,6 +284,32 @@ class _BatchListPageState extends State<BatchListPage> {
           child: crop == null
               ? Text(label, style: style)
               : cropLabel(crop, size: 15, style: style),
+        ),
+      ),
+    );
+  }
+
+  Widget _statusChip(String label, String id, int n) {
+    final on = statusFilter == id;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GestureDetector(
+        onTap: () => setState(() => statusFilter = id),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+          decoration: BoxDecoration(
+            color: on ? kRedBg : Colors.white,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: on ? kRed : kLine),
+          ),
+          child: Text(
+            '$label $n',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+              color: on ? kRedDeep : kInk2,
+            ),
+          ),
         ),
       ),
     );
@@ -356,25 +470,28 @@ class _BatchListPageState extends State<BatchListPage> {
                             bg: kGreenBg,
                             fg: kGreen,
                           ),
-                        if ((openReminders[b.id] ?? 0) > 0)
+                        if ((openReminders[b.id] ?? 0) > 0 &&
+                            stats[b.id]?.allDead != true)
                           Pill(
                             '${openReminders[b.id]} 条待办',
                             bg: kAmberBg,
                             fg: kAmber,
                           ),
-                        if ((potDead[b.id] ?? 0) > 0)
+                        if ((stats[b.id]?.dead ?? 0) > 0)
                           Pill(
-                            '已死亡 ${potDead[b.id]} 盆',
+                            stats[b.id]!.deathText,
                             bg: kRedBg,
                             fg: kRedDeep,
                           ),
-                        if ((potStunt[b.id] ?? 0) > 0)
+                        if ((stats[b.id]?.stunted ?? 0) > 0)
                           Pill(
-                            '僵苗 ${potStunt[b.id]} 盆',
+                            stats[b.id]!.stuntedText,
                             bg: kAmberBg,
                             fg: kAmber,
                           ),
-                        if (b.stuntedSince != null)
+                        if (stats[b.id]?.allDead == true)
+                          const Pill('进度停止', bg: kRedBg, fg: kRedDeep)
+                        else if (stats[b.id]?.allGone == true)
                           const Pill('进度暂停', bg: kAmberBg, fg: kAmber),
                       ],
                     ),

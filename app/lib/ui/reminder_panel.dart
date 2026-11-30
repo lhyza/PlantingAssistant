@@ -64,12 +64,21 @@ class _ReminderPanelPageState extends State<ReminderPanelPage> {
   Future<void> _load() async {
     final all = await repo.reminders();
     final names = await repo.batchNames();
+    final dead = await repo.deadBatchIds();
     final limit = fmtDay(DateTime.now().add(const Duration(days: 15)));
+    final gone = <String>{
+      for (final r in all)
+        if (!names.containsKey(r.batchId)) r.batchId,
+      ...dead,
+    };
 
     // 窗口：到期日 ≤ 今天+15（逾期不限下限，自然全部命中）
     final rows = all
         .where(
-          (r) => r.nextDueAt.isNotEmpty && r.nextDueAt.compareTo(limit) <= 0,
+          (r) =>
+              r.nextDueAt.isNotEmpty &&
+              r.nextDueAt.compareTo(limit) <= 0 &&
+              !gone.contains(r.batchId),
         )
         .toList();
 
@@ -91,7 +100,11 @@ class _ReminderPanelPageState extends State<ReminderPanelPage> {
       stage = _sorted(staged);
       loading = false;
     });
-    reminderBadge.value = dueReminderGroupCount(all, todayStr());
+    reminderBadge.value = dueReminderGroupCount(
+      all,
+      todayStr(),
+      excludeBatches: gone,
+    );
   }
 
   /// 已逾期 → 今天 → 未来；同状态内按到期日、标题
@@ -329,8 +342,15 @@ Future<void> refreshReminderBadge() async {
   if (reminderBadge.value != n) reminderBadge.value = n;
 }
 
-/// 全部批次里「已逾期 + 今天」的提醒组数
+/// 全部批次里「已逾期 + 今天」的提醒组数（排除批次已删 / 全死）
 Future<int> reminderBadgeCount() async {
   final list = await Repo.instance.reminders();
-  return dueReminderGroupCount(list, todayStr());
+  final names = await Repo.instance.batchNames();
+  final dead = await Repo.instance.deadBatchIds();
+  final gone = <String>{
+    for (final r in list)
+      if (!names.containsKey(r.batchId)) r.batchId,
+    ...dead,
+  };
+  return dueReminderGroupCount(list, todayStr(), excludeBatches: gone);
 }

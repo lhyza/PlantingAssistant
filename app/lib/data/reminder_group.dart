@@ -74,10 +74,35 @@ List<ReminderGroup> groupReminders(List<Reminder> rs) {
   return all;
 }
 
+/// 只留生效的行：批次还在，且批次没有全死。
+List<Reminder> liveReminderRows(
+  Iterable<Reminder> all, {
+  required Set<String> batchIds,
+  required Set<String> deadBatchIds,
+}) => all.where((r) {
+  return batchIds.contains(r.batchId) && !deadBatchIds.contains(r.batchId);
+}).toList();
+
+/// 生效行分组：批次已删 / 全死的行不参与组到期日。
+List<ReminderGroup> liveReminderGroups(
+  Iterable<Reminder> all, {
+  required Set<String> batchIds,
+  required Set<String> deadBatchIds,
+}) => groupReminders(
+  liveReminderRows(all, batchIds: batchIds, deadBatchIds: deadBatchIds),
+);
+
 /// 角标口径：已逾期 + 今天到期的提醒「组」数（同 groupId 只算 1）。
-int dueReminderGroupCount(Iterable<Reminder> all, String today) {
+int dueReminderGroupCount(
+  Iterable<Reminder> all,
+  String today, {
+  Set<String> excludeBatches = const {},
+}) {
   final due = all.where(
-    (r) => r.nextDueAt.isNotEmpty && r.nextDueAt.compareTo(today) <= 0,
+    (r) =>
+        r.nextDueAt.isNotEmpty &&
+        r.nextDueAt.compareTo(today) <= 0 &&
+        !excludeBatches.contains(r.batchId),
   );
   return groupReminders(due.toList()).length;
 }

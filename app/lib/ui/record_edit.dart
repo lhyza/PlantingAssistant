@@ -328,6 +328,7 @@ class RecordEditPage extends StatefulWidget {
     this.recordId,
     this.date,
     this.title,
+    this.notes = '',
     this.fromReminder = '',
   });
   final List<String> batchIds;
@@ -339,6 +340,9 @@ class RecordEditPage extends StatefulWidget {
 
   /// 预填标题（提醒标题）
   final String? title;
+
+  /// 预填备注（提醒备注）
+  final String notes;
 
   /// 非空表示由提醒完成带入，返回时若没保存要二次确认
   final String fromReminder;
@@ -421,6 +425,9 @@ class _RecordEditPageState extends State<RecordEditPage> {
   void initState() {
     super.initState();
     if (widget.date != null && widget.date!.isNotEmpty) date = widget.date!;
+    if (widget.recordId == null && widget.notes.trim().isNotEmpty) {
+      _notes.text = widget.notes.trim();
+    }
     _load();
   }
 
@@ -600,6 +607,16 @@ class _RecordEditPageState extends State<RecordEditPage> {
     bool allowed(Supply m) => !cropIds.any((c) => m.blockedFor(c));
     final fers = (await repo.materials('fertilizer')).where(allowed).toList();
     final meds = (await repo.materials('medicine')).where(allowed).toList();
+    final combos = <SupplyCombo>[
+      ...await repo.combos('fertilizer'),
+      ...await repo.combos('medicine'),
+    ];
+    final byId = {
+      for (final m in [...fers, ...meds]) m.id: m,
+    };
+    final usableCombos = combos
+        .where((c) => c.items.any(byId.containsKey))
+        .toList();
     if (!mounted) return;
     if (fers.isEmpty && meds.isEmpty) {
       final go = await confirm(
@@ -633,6 +650,51 @@ class _RecordEditPageState extends State<RecordEditPage> {
               child: ListView(
                 shrinkWrap: true,
                 children: [
+                  if (usableCombos.isNotEmpty) ...[
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6, bottom: 4),
+                      child: Text(
+                        '复配组合',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: kInk2,
+                        ),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final c in usableCombos)
+                          GestureDetector(
+                            onTap: () {
+                              _applyCombo(c, byId);
+                              Navigator.pop(ctx);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                color: kGreenBg,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: kGreenBg),
+                              ),
+                              child: Text(
+                                c.name,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: kGreen,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                   for (final group in [('肥料', fers), ('药品', meds)])
                     if (group.$2.isNotEmpty) ...[
                       Padding(
@@ -680,6 +742,38 @@ class _RecordEditPageState extends State<RecordEditPage> {
         ),
       ),
     );
+  }
+
+  /// 把复配组合的成员追加成产品行：先填空行，同名跳过，成员已删除则忽略。
+  void _applyCombo(SupplyCombo c, Map<String, Supply> byId) {
+    for (final id in c.items) {
+      final m = byId[id];
+      if (m == null) continue;
+      if (rows.any((r) => r.name.text.trim() == m.name)) continue;
+      _PRow? empty;
+      for (final r in rows) {
+        if (r.name.text.trim().isEmpty) {
+          empty = r;
+          break;
+        }
+      }
+      final row =
+          empty ??
+          (() {
+            final r = _PRow();
+            rows.add(r);
+            return r;
+          })();
+      row.data.name = m.name;
+      row.data.dosage = m.ratio;
+      row.data.method = '';
+      row.data.methods = [];
+      row.supported = [...m.effMethods];
+      row.pickedName = m.name;
+      row.name.text = m.name;
+      row.dosage.text = m.ratio;
+    }
+    setState(_syncMethod);
   }
 
   Widget _productRow(int i) {
@@ -810,7 +904,7 @@ class _RecordEditPageState extends State<RecordEditPage> {
             for (final p in pots)
               GestureDetector(
                 onTap: p.dead
-                    ? () => toast(context, '盆${p.idx} 已标记死亡，不能再拍')
+                    ? () => toast(context, '盆${p.idx} 已标记阵亡，不能再拍')
                     : () => setState(() => potSel = p.idx),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -834,7 +928,9 @@ class _RecordEditPageState extends State<RecordEditPage> {
                     ),
                   ),
                   child: Text(
-                    p.dead ? '盆${p.idx}·死亡' : '盆${p.idx}',
+                    p.dead
+                        ? '盆${p.idx}·阵亡'
+                        : (p.stunted ? '盆${p.idx}·僵苗' : '盆${p.idx}'),
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
@@ -958,7 +1054,7 @@ class _RecordEditPageState extends State<RecordEditPage> {
                       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                       decoration: cardDeco(color: kGreenBg),
                       child: Text(
-                        '由提醒「${widget.fromReminder}」带入，类型、日期、批次已填好，请补充产品和用量。',
+                        '由提醒「${widget.fromReminder}」带入，类型、日期、批次${widget.notes.trim().isEmpty ? '' : '、备注'}已填好，请补充产品和用量。',
                         style: tSub.copyWith(color: kGreen, height: 1.5),
                       ),
                     ),
@@ -1043,6 +1139,16 @@ class _RecordEditPageState extends State<RecordEditPage> {
                   ],
                   const FormLabel('备注'),
                   AutoField(controller: _notes, hint: '植株反应、天气、下次注意…'),
+                  if (widget.recordId == null &&
+                      widget.fromReminder.isNotEmpty &&
+                      widget.notes.trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        '备注来自提醒，可以修改。',
+                        style: tTiny.copyWith(color: kInk3),
+                      ),
+                    ),
                   const SizedBox(height: 22),
                   FilledButton(
                     onPressed: _canSave ? _save : null,

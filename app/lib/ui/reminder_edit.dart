@@ -45,7 +45,6 @@ class _ReminderEditPageState extends State<ReminderEditPage> {
   String kind = '施肥';
   String nextDue = todayStr();
   bool oneTime = false;
-  bool active = true;
   bool loading = true;
   Reminder? origin;
 
@@ -75,15 +74,17 @@ class _ReminderEditPageState extends State<ReminderEditPage> {
         kind = origin!.kind;
         nextDue = origin!.nextDueAt.isEmpty ? todayStr() : origin!.nextDueAt;
         oneTime = origin!.isOneTime;
-        active = origin!.active;
         _title.text = origin!.title;
         _notes.text = origin!.notes;
         _interval.text =
             '${origin!.intervalDays <= 0 ? 7 : origin!.intervalDays}';
-        selected.add(origin!.batchId);
-        if (isGroup) {
-          groupItems = await repo.reminderGroup(widget.groupId!);
+        if (origin!.groupId.isNotEmpty) {
+          groupItems = await repo.reminderGroup(origin!.groupId);
         }
+        if (groupItems.isEmpty) groupItems = [origin!];
+        selected
+          ..clear()
+          ..addAll(groupItems.map((r) => r.batchId));
       }
     } else if (widget.batchId != null && widget.batchId!.isNotEmpty) {
       selected.add(widget.batchId!);
@@ -118,33 +119,44 @@ class _ReminderEditPageState extends State<ReminderEditPage> {
       await toast(context, '至少选一个批次');
       return;
     }
+    if (!isNew && selected.isEmpty) {
+      await toast(context, '至少留一个批次；不想再提醒就取消整组');
+      return;
+    }
     final interval = int.tryParse(_interval.text.trim()) ?? 0;
     if (!oneTime && interval <= 0) {
       await toast(context, '间隔天数要大于 0');
       return;
     }
 
-    if (isGroup) {
-      for (final r in groupItems) {
+    if (!isNew) {
+      final current = <String, Reminder>{
+        for (final r in groupItems) r.batchId: r,
+      };
+      final gid = groupItems.isNotEmpty ? groupItems.first.groupId : '';
+      final nextGid = selected.length > 1
+          ? (gid.isNotEmpty ? gid : newId('rg'))
+          : '';
+      for (final r in current.values) {
+        if (!selected.contains(r.batchId)) {
+          // 移出批次：软删这一行，组里其它批次照常提醒
+          await repo.cancelReminder(r);
+        }
+      }
+      for (final bid in selected) {
+        final r =
+            current[bid] ??
+            Reminder(id: newId('rem'), batchId: bid, groupId: nextGid);
         r.kind = normKind(kind);
         r.title = title;
         r.intervalDays = oneTime ? 0 : interval;
         r.nextDueAt = nextDue;
         r.isOneTime = oneTime;
         r.notes = _notes.text.trim();
+        r.groupId = nextGid;
         r.active = true;
+        await repo.saveReminder(r);
       }
-      await repo.saveReminderBatch(groupItems);
-    } else if (!isNew) {
-      final r = origin!;
-      r.kind = normKind(kind);
-      r.title = title;
-      r.intervalDays = oneTime ? 0 : interval;
-      r.nextDueAt = nextDue;
-      r.isOneTime = oneTime;
-      r.active = active || true;
-      r.notes = _notes.text.trim();
-      await repo.saveReminder(r);
     } else {
       final groupId = selected.length > 1 ? newId('rg') : '';
       final list = <Reminder>[];
@@ -186,9 +198,14 @@ class _ReminderEditPageState extends State<ReminderEditPage> {
               tooltip: '删除',
               icon: const Icon(Icons.delete_outline, size: 20),
               onPressed: () async {
-                final ok = await confirm(context, '删除这条提醒？');
+                final whole = groupItems.length > 1;
+                final ok = await confirm(
+                  context,
+                  whole ? '取消这组提醒？' : '删除这条提醒？',
+                  body: whole ? '这组里的 ${groupItems.length} 个批次都会停止提醒。' : null,
+                );
                 if (ok) {
-                  await repo.softDeleteReminder(origin!.id);
+                  await repo.cancelReminder(origin!, wholeGroup: whole);
                   await Notify.instance.reschedule();
                   bump();
                   if (context.mounted) Navigator.pop(context);
@@ -226,7 +243,12 @@ class _ReminderEditPageState extends State<ReminderEditPage> {
                   decoration: const InputDecoration(hintText: '高磷促花肥 / 白粉病预防'),
                 ),
                 const FormLabel('批次', required: true),
-                if (isNew) ...[_batchPicker()] else _batchFixed(),
+                _batchPicker(),
+                if (!isNew)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('移出批次后，这个批次的提醒会停止；新加批次沿用上面的到期日。', style: tTiny),
+                  ),
                 const FormLabel('下次到期日', required: true),
                 PickTile(
                   label: '',
@@ -315,39 +337,6 @@ class _ReminderEditPageState extends State<ReminderEditPage> {
                 ],
               ],
             ),
-    );
-  }
-
-  Widget _batchFixed() {
-    final list = isGroup
-        ? groupItems
-        : (origin == null ? <Reminder>[] : [origin!]);
-    final names = <String>[];
-    for (final r in list) {
-      for (final b in batches) {
-        if (b.id == r.batchId) names.add(b.name);
-      }
-    }
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF7F5F2),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.lock_outline, size: 15, color: kInk3),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              names.isEmpty ? '—' : names.join('、'),
-              style: const TextStyle(fontSize: 13.5, color: kInk2),
-            ),
-          ),
-          if (names.length > 1)
-            Pill('${names.length} 个批次', bg: kBlueBg, fg: kBlue),
-        ],
-      ),
     );
   }
 

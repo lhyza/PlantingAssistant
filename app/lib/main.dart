@@ -36,6 +36,8 @@ Future<void> main() async {
     await Repo.instance.normalizeMethodNames();
     // 显示设置：批次名颜色、未施范围（可在「我的 → 显示设置」改）
     await UiPrefs.load();
+    // v2.1.1：修历史提醒脏数据（批次已删的行、只剩一行的组），只跑一次
+    await Repo.instance.repairReminders();
     // v1.9：老记录补一份「未施」快照，只跑一次
     if (await Repo.instance.setting('migrate.skipBackfill') != 'v1.9') {
       await Repo.instance.backfillOpSkipped(acrossCrops: skipAcrossCrops);
