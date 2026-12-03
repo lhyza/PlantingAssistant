@@ -1,3 +1,7 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
@@ -258,7 +262,7 @@ class _VarietyEditPageState extends State<VarietyEditPage> {
                 const FormLabel('图片'),
                 ImageField(
                   ref: image,
-                                    onChanged: (v) => setState(() => image = v),
+                  onChanged: (v) => setState(() => image = v),
                   hint: '不选的话，列表里用这个作物的默认图',
                 ),
                 const SizedBox(height: 6),
@@ -548,7 +552,7 @@ class _PestEditPageState extends State<PestEditPage> {
           const FormLabel('图片'),
           ImageField(
             ref: image,
-                        onChanged: (v) => setState(() => image = v),
+            onChanged: (v) => setState(() => image = v),
             hint: '不选的话，列表里用默认图',
           ),
           const SizedBox(height: 6),
@@ -589,8 +593,10 @@ class _PestEditPageState extends State<PestEditPage> {
                     }
                   }),
                   child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 7,
+                    ),
                     decoration: BoxDecoration(
                       color: on ? col.withValues(alpha: .12) : Colors.white,
                       borderRadius: BorderRadius.circular(10),
@@ -811,7 +817,7 @@ class _SoilEditPageState extends State<SoilEditPage> {
           const FormLabel('图片'),
           ImageField(
             ref: image,
-                        onChanged: (v) => setState(() => image = v),
+            onChanged: (v) => setState(() => image = v),
             hint: '不选的话，列表里用默认图',
           ),
           const SizedBox(height: 6),
@@ -845,23 +851,99 @@ class _SoilEditPageState extends State<SoilEditPage> {
 
 /// 取某个作物的默认图（病虫害/土肥的「通用」条目用默认作物的图）
 
-/// 详情页顶部的图，没有图就用该作物的默认图，再没有就灰底占位
-class HeroImage extends StatelessWidget {
+/// 详情页顶部的图，按原图比例展示（4:3 / 1:1 / 16:9 都不裁切）
+class HeroImage extends StatefulWidget {
   const HeroImage({super.key, required this.ref});
   final String ref;
 
   @override
+  State<HeroImage> createState() => _HeroImageState();
+}
+
+class _HeroImageState extends State<HeroImage> {
+  /// 图片宽高比缓存，避免列表滚动/重建时反复解码。
+  static final Map<String, double> _ratios = {};
+
+  double? _ratio;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(covariant HeroImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ref != widget.ref) {
+      _ratio = null;
+      _resolve();
+    }
+  }
+
+  Future<void> _resolve() async {
+    final ref = widget.ref;
+    if (ref.isEmpty) return;
+    final hit = _ratios[ref];
+    if (hit != null) {
+      if (mounted) setState(() => _ratio = hit);
+      return;
+    }
+    final path = Images.pathOf(ref);
+    if (path == null) return;
+    try {
+      final bytes = await File(path).readAsBytes();
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 96);
+      final frame = await codec.getNextFrame();
+      final w = frame.image.width;
+      final h = frame.image.height;
+      frame.image.dispose();
+      codec.dispose();
+      if (w <= 0 || h <= 0) return;
+      final r = w / h;
+      _ratios[ref] = r;
+      if (mounted) setState(() => _ratio = r);
+    } catch (_) {
+      // 解码失败就回落到 16:9 占位
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final ratio = _ratio;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
-      child: AspectRatio(
-        aspectRatio: 16 / 9,
-        child: LocalImage(
-          ref: ref,
-          radius: 16,
-          iconSize: 34,
-        ),
-      ),
+      child: ratio == null
+          ? AspectRatio(
+              aspectRatio: 16 / 9,
+              child: LocalImage(ref: widget.ref, radius: 16, iconSize: 34),
+            )
+          : LayoutBuilder(
+              builder: (context, c) {
+                final w = c.maxWidth;
+                final natural = w / ratio;
+                final h = math.min(natural, 320.0);
+                final capped = h < natural;
+                final img = LocalImage(
+                  ref: widget.ref,
+                  width: w,
+                  height: h,
+                  radius: 16,
+                  iconSize: 34,
+                  fit: capped ? BoxFit.contain : BoxFit.cover,
+                );
+                return SizedBox(
+                  width: w,
+                  height: h,
+                  child: capped
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          child: ColoredBox(color: kGreenBg, child: img),
+                        )
+                      : img,
+                );
+              },
+            ),
     );
   }
 }
@@ -883,13 +965,7 @@ class ImageField extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        LocalImage(
-          ref: ref,
-          width: 88,
-          height: 88,
-          radius: 14,
-          iconSize: 24,
-        ),
+        LocalImage(ref: ref, width: 88, height: 88, radius: 14, iconSize: 24),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -1284,10 +1360,7 @@ class _MaterialEditPageState extends State<MaterialEditPage> {
                     }).toList(),
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    '勾选的作物在「记一笔」选产品时不会出现',
-                    style: tTiny,
-                  ),
+                  Text('勾选的作物在「记一笔」选产品时不会出现', style: tTiny),
                 ],
                 const FormLabel('备注'),
                 AutoField(controller: _notes, hint: '用法、注意事项、买自哪里…'),
@@ -1308,11 +1381,13 @@ class _MaterialEditPageState extends State<MaterialEditPage> {
 }
 
 String _scopeText(List<String> ids, List<Crop> crops) {
-  final names = ids.map((id) {
-    for (final c in crops) {
-      if (c.id == id) return c.name;
-    }
-    return id;
-  }).join('、');
+  final names = ids
+      .map((id) {
+        for (final c in crops) {
+          if (c.id == id) return c.name;
+        }
+        return id;
+      })
+      .join('、');
   return '禁用：$names';
 }

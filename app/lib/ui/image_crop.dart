@@ -65,7 +65,10 @@ Future<CroppedPhoto?> _cropBytes(
 }
 
 /// 对已有图片重新裁剪（AI 导入的图需要用户确认）：返回新的相对路径，并删掉旧文件。
-Future<CroppedPhoto?> cropExistingPhoto(BuildContext context, String ref) async {
+Future<CroppedPhoto?> cropExistingPhoto(
+  BuildContext context,
+  String ref,
+) async {
   final path = Images.pathOf(ref);
   if (path == null) return null;
   final file = File(path);
@@ -91,11 +94,7 @@ class _CropResult {
 }
 
 class ImageCropperPage extends StatefulWidget {
-  const ImageCropperPage({
-    super.key,
-    required this.bytes,
-    this.initialAspect,
-  });
+  const ImageCropperPage({super.key, required this.bytes, this.initialAspect});
 
   final Uint8List bytes;
 
@@ -202,10 +201,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
     final outImage = await pic.toImage(outW, outH);
     final data = await outImage.toByteData(format: ui.ImageByteFormat.png);
     if (!mounted) return;
-    Navigator.pop(
-      context,
-      _CropResult(data!.buffer.asUint8List(), outW, outH),
-    );
+    Navigator.pop(context, _CropResult(data!.buffer.asUint8List(), outW, outH));
   }
 
   @override
@@ -222,7 +218,10 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
             onPressed: img == null ? null : _done,
             child: const Text(
               '使用',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],
@@ -286,13 +285,18 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
                                       ),
                                     ),
                                     if (_aspect != null)
-                                      Center(
+                                      Positioned.fill(
                                         child: IgnorePointer(
-                                          child: SizedBox(
-                                            width: crop.width,
-                                            height: crop.height,
-                                            child: CustomPaint(
-                                              painter: _GridPainter(),
+                                          child: CustomPaint(
+                                            painter: _CropOverlayPainter(
+                                              crop: Rect.fromCenter(
+                                                center: Offset(
+                                                  _view.width / 2,
+                                                  _view.height / 2,
+                                                ),
+                                                width: crop.width,
+                                                height: crop.height,
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -409,28 +413,52 @@ class _CropPainter extends CustomPainter {
       old.scale != scale || old.offset != offset || old.img != img;
 }
 
-class _GridPainter extends CustomPainter {
+class _CropOverlayPainter extends CustomPainter {
+  _CropOverlayPainter({required this.crop});
+
+  /// 裁剪框在整块预览里的位置（预览坐标）。
+  final Rect crop;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()
+    // 裁剪框以外压暗，白底图也能看清边界
+    final outer = Path()..addRect(Offset.zero & size);
+    final hole = Path()..addRect(crop);
+    final scrim = Path.combine(PathOperation.difference, outer, hole);
+    canvas.drawPath(
+      scrim,
+      Paint()..color = Colors.black.withValues(alpha: 0.55),
+    );
+
+    // 三分网格（保持原来的白色细线）
+    final grid = Paint()
       ..color = Colors.white.withValues(alpha: 0.28)
       ..strokeWidth = 1;
     for (var i = 1; i < 3; i++) {
-      final x = size.width * i / 3;
-      final y = size.height * i / 3;
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), p);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), p);
+      final x = crop.left + crop.width * i / 3;
+      final y = crop.top + crop.height * i / 3;
+      canvas.drawLine(Offset(x, crop.top), Offset(x, crop.bottom), grid);
+      canvas.drawLine(Offset(crop.left, y), Offset(crop.right, y), grid);
     }
-    final border = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
+
+    // 双色描边：外圈深色、内圈白色，深浅背景都可见
+    final r = crop.deflate(1.5);
     canvas.drawRect(
-      Rect.fromLTWH(1, 1, size.width - 2, size.height - 2),
-      border,
+      r,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3,
+    );
+    canvas.drawRect(
+      r,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5,
     );
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _CropOverlayPainter old) => old.crop != crop;
 }

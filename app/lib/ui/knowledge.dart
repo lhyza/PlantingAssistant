@@ -641,26 +641,32 @@ class _KnowledgePageState extends State<KnowledgePage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 第一行：标题靠左，分类/状态角标跟在后面，箭头贴右
+              // 第一行：标题吃满箭头以外的宽度，角标紧跟标题，箭头固定贴右
               Row(
                 children: [
-                  Flexible(
-                    child: Text(
-                      title,
-                      style: tTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            title,
+                            style: tTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (badge.isNotEmpty) ...[
+                          const SizedBox(width: 7),
+                          Pill(badge, bg: kGreenBg, fg: kGreen),
+                        ],
+                        if (incomplete) ...[
+                          const SizedBox(width: 4),
+                          const Pill('待完善', bg: kAmberBg, fg: kAmber),
+                        ],
+                      ],
                     ),
                   ),
-                  if (badge.isNotEmpty) ...[
-                    const SizedBox(width: 7),
-                    Pill(badge, bg: kGreenBg, fg: kGreen),
-                  ],
-                  if (incomplete) ...[
-                    const SizedBox(width: 4),
-                    const Pill('待完善', bg: kAmberBg, fg: kAmber),
-                  ],
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   const Icon(Icons.chevron_right, size: 17, color: kInk3),
                 ],
               ),
